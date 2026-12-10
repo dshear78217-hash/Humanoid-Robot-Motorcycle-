@@ -13,19 +13,72 @@
       color: #e6e6e6;
       font-family: system-ui, sans-serif;
     }
-    model-viewer {
-      width: 100%;
+    body {
+      display: flex;
+      flex-direction: column;
       height: 100vh;
       height: 100dvh;
+    }
+    model-viewer {
+      display: block;
+      flex: 1 1 auto;
+      width: 100%;
+      min-height: 0;
       background-color: #1a1a1a;
     }
-    .download {
-      position: fixed;
-      left: 12px;
-      bottom: 12px;
-      margin: 0;
+    .panel {
+      flex: 0 0 auto;
+      padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+      background: #141414;
+      border-top: 1px solid #2c2c2c;
+    }
+    .fold-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 0.95rem;
+    }
+    #pct {
+      font-variant-numeric: tabular-nums;
+      min-width: 3.5em;
+      text-align: right;
+    }
+    input[type="range"] {
+      display: block;
+      width: 100%;
+      height: 36px;
+      margin: 4px 0 0;
+      accent-color: #e6e6e6;
+      touch-action: none;
+    }
+    .ends {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 2px;
+      font-size: 0.8rem;
+      color: #bdbdbd;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px 16px;
+      margin-top: 10px;
+    }
+    button {
+      background: #2a2a2a;
+      color: #e6e6e6;
+      border: 1px solid #4a4a4a;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font: inherit;
       font-size: 0.875rem;
-      z-index: 1;
+    }
+    .download {
+      margin: 0;
+      font-size: 0.8rem;
     }
     .download a {
       color: #e6e6e6;
@@ -34,13 +87,129 @@
 </head>
 <body>
   <model-viewer
+    id="viewer"
     src="moto-humanoid.glb"
     alt="Moto-Humanoid, a 3D concept model of a robot that transforms into a motorcycle"
     camera-controls
     touch-action="pan-y"
     auto-rotate
-    shadow-intensity="1">
+    shadow-intensity="1"
+    animation-name="Transform_Humanoid_To_Motorcycle_HD">
   </model-viewer>
-  <p class="download"><a href="moto-humanoid.glb" download>Download moto-humanoid.glb</a></p>
+  <div class="panel">
+    <div class="fold-head">
+      <span id="fold-label">Transform fold</span>
+      <span id="pct" aria-live="polite">0%</span>
+    </div>
+    <input id="fold" type="range" min="0" max="100" value="0" step="any" aria-labelledby="fold-label">
+    <div class="ends">
+      <span>Robot</span>
+      <span>Motorcycle</span>
+    </div>
+    <div class="actions">
+      <button type="button" id="play-fold">Play fold</button>
+      <p class="download"><a href="moto-humanoid.glb" download>Download moto-humanoid.glb</a></p>
+    </div>
+  </div>
+  <script>
+    const viewer = document.getElementById("viewer");
+    const slider = document.getElementById("fold");
+    const percent = document.getElementById("pct");
+    const playButton = document.getElementById("play-fold");
+    let duration = 0;
+    let dragging = false;
+
+    function showPercent(pct) {
+      const clamped = Math.min(100, Math.max(0, pct));
+      percent.textContent = Math.round(clamped) + "%";
+      return clamped;
+    }
+
+    function ready() {
+      return duration > 0 && typeof viewer.pause === "function";
+    }
+
+    function scrubTo(pct) {
+      const time = duration * (pct / 100);
+      // LoopOnce treats the exact end time as "finished" and snaps back to
+      // the first frame, and a finished action ignores later currentTime
+      // writes. Play resumes the action, then hold the last pose just shy
+      // of the clip length.
+      const target = time >= duration ? Math.max(0, duration - 1e-4) : time;
+      if (viewer.paused) {
+        viewer.play({ repetitions: 1 });
+      }
+      viewer.currentTime = target;
+      viewer.pause();
+    }
+
+    function applySlider() {
+      const pct = showPercent(Number(slider.value));
+      if (ready()) {
+        scrubTo(pct);
+      }
+    }
+
+    viewer.addEventListener("load", () => {
+      const captureDuration = () => {
+        if (viewer.duration > 0) {
+          duration = viewer.duration;
+          scrubTo(Number(slider.value));
+          return;
+        }
+        requestAnimationFrame(captureDuration);
+      };
+      captureDuration();
+    });
+
+    slider.addEventListener("input", applySlider);
+
+    slider.addEventListener("pointerdown", (event) => {
+      dragging = true;
+      if (typeof viewer.pause === "function") {
+        viewer.autoRotate = false;
+        viewer.pause();
+      }
+      if (slider.setPointerCapture) {
+        slider.setPointerCapture(event.pointerId);
+      }
+    });
+
+    function endDrag() {
+      if (!dragging) {
+        return;
+      }
+      dragging = false;
+      if (typeof viewer.pause === "function") {
+        viewer.autoRotate = true;
+      }
+    }
+
+    slider.addEventListener("pointerup", endDrag);
+    slider.addEventListener("pointercancel", endDrag);
+
+    playButton.addEventListener("click", () => {
+      if (!ready()) {
+        return;
+      }
+      viewer.play({ repetitions: 1 });
+    });
+
+    function syncSlider() {
+      if (!dragging && duration > 0 && viewer.paused === false) {
+        const pct = showPercent((viewer.currentTime / duration) * 100);
+        slider.value = String(pct);
+      }
+      requestAnimationFrame(syncSlider);
+    }
+    requestAnimationFrame(syncSlider);
+
+    viewer.addEventListener("finished", () => {
+      if (duration > 0) {
+        const pct = showPercent((viewer.currentTime / duration) * 100);
+        slider.value = String(pct);
+      }
+    });
+  </script>
 </body>
 </html>
